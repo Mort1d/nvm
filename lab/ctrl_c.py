@@ -31,6 +31,9 @@ class Terminal:
             "NVM_NODEJS_ORG_MIRROR": mirror, "PS1": "READY> ", "PROMPT": "READY> ", "ENV": "", "LC_ALL": "C", **env}
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
+            # a background job of a script starts with these ignored
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            signal.signal(signal.SIGQUIT, signal.SIG_DFL)
             os.chdir(home)
             os.execvpe(argv[0], argv, full)
 
@@ -99,6 +102,11 @@ def clean(text):
     return [line.strip() for line in text.split("\n") if line.strip() and not re.match(r"^[#=O\s.0-9%-]*$", line)]
 
 
+def found(pattern, text):
+    match = re.search(pattern, text)
+    return match.group(1) if match else "unknown"
+
+
 def report(name, value):
     print(f"{LABEL:<24} {name:<52} {value}", flush=True)
 
@@ -125,16 +133,15 @@ def prompt_after_ctrl_c():
     report("Ctrl-C: lock left behind", locks(home))
     t.send("echo STATUS-$?\n")
     t.wait(r"STATUS-\d+\s", 5)
-    report("Ctrl-C: exit status", re.search(r"STATUS-(\d+)\s", t.output).group(1))
+    report("Ctrl-C: exit status", found(r"STATUS-([0-9]+)", t.output))
     t.send("trap; echo TRAPS-END\n")
     t.wait(r"TRAPS-END\s*\n.*READY> ", 5)
     report("Ctrl-C: the shell's traps are unchanged", [l for l in clean(t.output) if "mine" in l or "nvm" in l] == traps)
 
-    t.send(f"NVM_INSTALL_LOCK_TIMEOUT=8; NVM_NODEJS_ORG_MIRROR={FAST}; nvm install {VERSION}; echo SECOND-$?; node -v\n")
-    seconds = t.wait(r"SECOND-\d+\s.*\n.*READY> ", 60)
-    code = re.search(r"SECOND-(\d+)\s", t.output)
-    report("second install: exit status, seconds", f"{code and code.group(1)}, {seconds and round(seconds, 1)}")
-    report("second install: output", " | ".join(l for l in clean(t.output) if re.search("Waiting|Timed out|Now using|command not found|^v2", l)))
+    t.send(f"NVM_INSTALL_LOCK_TIMEOUT=8; NVM_NODEJS_ORG_MIRROR={FAST}; nvm install {VERSION}; echo SECOND-$?\n")
+    seconds = t.wait(r"SECOND-\d+\s", 60)
+    report("second install: exit status, seconds", f"{found(r'SECOND-([0-9]+)', t.output)}, {seconds and round(seconds, 1)}")
+    report("second install: output", " | ".join(l for l in clean(t.output) if re.search("Waiting|Timed out|Now using", l)))
     t.close()
 
 
