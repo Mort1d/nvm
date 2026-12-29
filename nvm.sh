@@ -6584,14 +6584,13 @@ nvm() {
       else
         # An interrupted install (eg, with Ctrl-C) must release its lock, or the next one waits for it.
         # The traps for that are set in a subshell, so they do not replace the caller's.
-        # zsh can not resume a subshell with a command substitution after Ctrl-Z, so do not make it a job there.
+        # zsh can not resume a job with a command substitution after Ctrl-Z, so it must not be a job there.
         nvm_is_zsh && setopt local_options no_monitor
         (
-          trap 'nvm_release_install_lock; exit 129' HUP
-          # the caller only stops too if the subshell dies of SIGINT, instead of exiting with 130;
-          # `$PPID` is the subshell, since `$$` is the caller there, and bash only heeds the signal if `sh` dies of it too
-          trap 'nvm_release_install_lock; trap - INT; sh -c "kill -INT \$PPID \$\$"' INT
-          trap 'nvm_release_install_lock; exit 143' TERM
+          trap nvm_release_install_lock EXIT
+          trap 'exit 129' HUP
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
 
           # Serialize concurrent installs of this version so two runs cannot race
           # on its version directory (one replacing it while the other reads it).
@@ -6653,10 +6652,14 @@ nvm() {
             fi
           fi
 
-          nvm_release_install_lock
           exit $NVM_EXIT_CODE
         )
         NVM_EXIT_CODE=$?
+
+        # the subshell caught the SIGINT, so interrupt the caller too, or it goes on with its next command
+        if [ $NVM_EXIT_CODE -eq 130 ]; then
+          command sh -c 'kill -INT "${PPID}" "$$"'
+        fi
       fi
 
       if [ $NVM_EXIT_CODE -eq 0 ] && ! nvm_validate_install "${NVM_VERSION}"; then
