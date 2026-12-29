@@ -6613,19 +6613,20 @@ nvm() {
         fi
         NVM_EXIT_CODE=0
       else
-        # An interrupted install (eg, with Ctrl-C) must release its lock, or the next one waits for it.
-        # The traps for that are set in a subshell, so they do not replace the caller's.
-        # It must not be a job in zsh, which can not resume one with a command substitution after Ctrl-Z.
+        # Release the lock when interrupted (eg, with Ctrl-C), or the next install waits for it.
+        # The traps are set in a subshell, so they do not replace the caller's. In zsh, it must not be
+        # a job, since zsh can not resume one that runs a command substitution after Ctrl-Z.
         nvm_is_zsh && setopt local_options no_monitor
         (
           NVM_INSTALL_LOCK=''
-          trap nvm_release_install_lock EXIT
-          # bash also runs that when a signal kills the subshell
+          # ignore more signals meanwhile; closing a terminal sends two
+          trap 'trap "" HUP INT TERM; nvm_release_install_lock' EXIT
+          trap 'exit 129' HUP
+          trap 'exit 143' TERM
+          # The caller only stops too if the subshell dies of the SIGINT, instead of exiting with 130.
+          # bash does that by itself, after the EXIT trap.
           if [ -z "${BASH_VERSION-}" ]; then
-            trap 'exit 129' HUP
-            # the caller only stops too when the subshell dies of the signal, instead of exiting with 130
             trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$; exit 130"' INT
-            trap 'exit 143' TERM
           fi
 
           # Serialize concurrent installs of this version so two runs cannot race

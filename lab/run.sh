@@ -17,7 +17,15 @@ run() { # version, checks, label, shell...
   CHECK_PIDS="${CHECK_PIDS} $!"
 }
 both_source() { for v in base fix; do run $v 'source source-suspended' "$@"; done; }
-both() { for v in base fix; do run $v 'prompt script closed waiting random suspended' "$@"; done; }
+often() { # version, label, shell...: signals that come more than once, many times
+  local v="$1" label="$2"
+  shift 2
+  for n in 0 1 2 3 4; do
+    OFTEN=$n python3 lab/often.py "$label $v" "$RUNNER_TEMP/$v/nvm.sh" "$NODE_VERSION" "$@" > "$OUT/$label-$v-often-$n.txt" 2>&1 &
+    CHECK_PIDS="${CHECK_PIDS} $!"
+  done
+}
+both() { for v in base fix; do run $v 'plain prompt script closed waiting random suspended' "$@"; often $v "$@"; done; }
 
 version base "$(cat lab/BASE)"
 mkdir -p "$RUNNER_TEMP/fix"
@@ -88,8 +96,12 @@ case "$1" in
       python3 /lab/mirror.py 47001 /tmp/runner/dist 0 & python3 /lab/mirror.py 47002 /tmp/runner/dist 1000000 & python3 /lab/mirror.py 47003 /tmp/runner/dist 6000000 &
       sleep 2; bash --version | head -1
       for v in base fix; do
-        CHECKS="prompt script closed waiting random suspended" python3 /lab/ctrl_c.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-prompt.txt" 2>&1 &
+        CHECKS="plain prompt script closed waiting random suspended" python3 /lab/ctrl_c.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-prompt.txt" 2>&1 &
         PIDS="$PIDS $!"
+        for n in 0 1 2 3 4; do
+          OFTEN=$n python3 /lab/often.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-often-$n.txt" 2>&1 &
+          PIDS="$PIDS $!"
+        done
       done; wait $PIDS' sh "$MUSL_VERSION"
   ;;
   source*)

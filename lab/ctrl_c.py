@@ -157,6 +157,20 @@ def prompt_after_ctrl_c():
     t.close()
 
 
+def without_nvm():
+    """What Ctrl-C does with the rest of the line, for any command."""
+    t = Terminal(INTERACTIVE, FAST, new_home("plain"))
+    t.wait("READY> ", 5)
+    t.send("sleep 9; echo NEXT-COMMAND-RAN\n")
+    t.wait("RAN", 1)
+    time.sleep(0.5)
+    t.send("\x03")
+    t.wait("READY> ", 5)
+    t.read(0.2)
+    report("without nvm, Ctrl-C in `sleep 9; echo`: echo ran", "NEXT-COMMAND-RAN" in t.output)
+    t.close()
+
+
 def script_after_ctrl_c():
     home = new_home("script")
     script = home + "/script.sh"
@@ -304,7 +318,7 @@ def random_moments(count):
 
 
 CHECKS = {
-    "prompt": prompt_after_ctrl_c, "script": script_after_ctrl_c, "closed": terminal_closed, "waiting": waiting_for_another_install,
+    "plain": without_nvm, "prompt": prompt_after_ctrl_c, "script": script_after_ctrl_c, "closed": terminal_closed, "waiting": waiting_for_another_install,
     "random": lambda: random_moments(int(os.environ.get("RANDOM_ROUNDS", "12"))), "suspended": suspended, "source": source_build, "source-suspended": source_suspended}
 
 try:

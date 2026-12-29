@@ -10,7 +10,7 @@ die() { echo "$@"; exit 1; }
 NVM_DIR="${TEST_DIR}/nvm"
 HOME="${TEST_DIR}/home"
 export NVM_DIR HOME
-mkdir -p "${NVM_DIR}" "${HOME}" || die 'could not create test directories'
+mkdir -p "${NVM_DIR}" "${HOME}" "${TEST_DIR}/bin" || die 'could not create test directories'
 unset NVM_INSTALL_THIRD_PARTY_HOOK NVM_INSTALL_LOCK_STALE NVM_INSTALL_LOCK_TIMEOUT NVM_ONLY NVM_ONLY_SELECTED
 
 : nvm.sh
@@ -35,6 +35,17 @@ nvm_print_npm_version() { :; }
 # signals the shell that installs, its caller, and the running command, like Ctrl-C does with SIGINT
 interrupt() { command sh -c 'kill -s "$1" "${PPID}" "$2" "$$"' sh "${SIGNAL}" "${CALLER}"; }
 
+# rmdir releases the lock; the signal comes once more then, like SIGHUP does when a terminal is closed
+cat > "${TEST_DIR}/bin/rmdir" <<'EOF' || die 'could not create the rmdir stub'
+#!/bin/sh
+if [ ! -e "${AGAIN}" ]; then
+  : > "${AGAIN}"
+  kill -s "${SIGNAL}" "${PPID}" "$$"
+fi
+exec rm -r "$@"
+EOF
+chmod +x "${TEST_DIR}/bin/rmdir" || die 'could not make the rmdir stub executable'
+
 nvm_install_binary() {
   [ -d "${LOCK}" ] && echo locked >> "${RECORDS}"
   if [ -n "${SIGNAL}" ]; then interrupt; fi
@@ -54,6 +65,10 @@ check_interrupted_install() {
   OUTPUT="$({
     (
       CALLER="$(exec sh -c 'echo "${PPID}"')"
+      AGAIN="${TEST_DIR}/again"
+      rm -f "${AGAIN}"
+      PATH="${TEST_DIR}/bin:${PATH}"
+      export AGAIN PATH SIGNAL
       nvm install v24.0.0
       echo "went on" >> "${RECORDS}"
     )
