@@ -60,3 +60,56 @@ jobs:
         with:
           name: ${{ matrix.group }}
           path: ${{ runner.temp }}/out
+
+  msys:
+    name: msys-${{ matrix.version }}
+    env:
+      MSYSTEM: MSYS
+      CHERE_INVOKING: 1
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [base, fix]
+    defaults:
+      run:
+        shell: 'C:\msys64\usr\bin\bash.exe -leo pipefail {0}'
+    steps:
+      - uses: actions/checkout@v6
+      - name: MSYS2 packages
+        run: |
+          for i in 1 2 3; do pacman -Sy --noconfirm --needed python unzip curl >/dev/null && break; sleep 5; done
+          uname -a; bash --version | head -1; type -a python3; /usr/bin/python3 --version; curl --version | head -1
+      - name: A local mirror of nodejs.org, fast and slow
+        run: |
+          D=/tmp/dist; mkdir -p "$D/v$NODE_VERSION"
+          curl -fsS --retry 5 https://nodejs.org/dist/index.tab -o "$D/index.tab"
+          for f in "node-v$NODE_VERSION-win-x64.zip" SHASUMS256.txt; do curl -fsS --retry 5 "https://nodejs.org/dist/v$NODE_VERSION/$f" -o "$D/v$NODE_VERSION/$f"; done
+          mkdir -p /tmp/base /tmp/fix; cp nvm.sh nvm-exec /tmp/fix/
+          for f in nvm.sh nvm-exec; do curl -fsS --retry 5 "https://raw.githubusercontent.com/nvm-sh/nvm/$(cat lab/BASE)/$f" -o "/tmp/base/$f"; done
+          chmod +x /tmp/*/nvm-exec
+      - name: Press Ctrl-C
+        run: |
+          mkdir -p out
+          /usr/bin/python3 lab/mirror.py 48101 /tmp/dist 0 >/dev/null 2>&1 & A=$!
+          /usr/bin/python3 lab/mirror.py 48102 /tmp/dist 1500000 >/dev/null 2>&1 & B=$!
+          for i in 1 2 3 4 5 6 7 8; do sleep 1; curl -fsS http://127.0.0.1:48101/index.tab -o /tmp/index.check && break; done; wc -l /tmp/index.check
+          SLOW=http://127.0.0.1:48102 FAST=http://127.0.0.1:48101 CHECKS='prompt script closed waiting random' RANDOM_ROUNDS=6 timeout 500 /usr/bin/python3 lab/ctrl_c.py "msys ${{ matrix.version }}" "/tmp/${{ matrix.version }}/nvm.sh" "$NODE_VERSION" bash --norc --noprofile 2>&1 | tee "out/msys-${{ matrix.version }}.txt" || true
+          kill $A $B || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: msys-${{ matrix.version }}
+          path: out
+
+  summary:
+    needs: [terminal, msys]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+      - run: python3 lab/summarize.py results | tee -a "$GITHUB_STEP_SUMMARY"

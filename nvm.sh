@@ -3005,27 +3005,40 @@ nvm_prune() {
     nvm_echo 'Dry run: nothing will be removed.'
   fi
 
-  # Every installed version except the newest in its group. For 0.x, each minor is its own release line.
+  # Every complete release except the newest in its group, plus prereleases with an exact complete release.
+  # Nothing may follow the version, so a directory like `v20.1.0 copy` does not count as another v20.1.0.
   NVM_CANDIDATES="$(nvm_ls | command awk '{
-    if ($1 == "system") next
-    for (i = 1; i <= NF; i++) {
-      if ($i ~ /^(iojs-)?v[0-9]+\.[0-9]+\.[0-9]+$/) {
-        v = $i
-        sub(/^(iojs-)?v/, "", v)
-        split(v, p, ".")
-        print p[1], p[2], p[3], $i
-      }
-    }
+    sub(/^(->)? */, "")
+    if ($0 !~ /^(iojs-)?v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9][A-Za-z0-9.-]*)?$/) next
+    v = $0
+    sub(/^(iojs-)?v/, "", v)
+    sub(/-.*/, "", v)
+    split(v, p, ".")
+    print p[1], p[2], p[3], $0
   }' | while IFS= read -r NVM_PRUNE_VERSION; do
     if nvm_validate_install "${NVM_PRUNE_VERSION##* }" 2>/dev/null; then
       nvm_echo "${NVM_PRUNE_VERSION}"
     fi
   done | command sort -k1,1n -k2,2n -k3,3n | command awk -v minor="${NVM_KEEP_MINOR}" '{
-    key = ($4 ~ /^iojs-/ ? "iojs" : "node") " " $1
+    iojs = $4 ~ /^iojs-/
+    release = (iojs ? "iojs-v" : "v") $1 "." $2 "." $3
+    if ($4 != release) {
+      prerelease[++count] = $4
+      releases[count] = release
+      next
+    }
+    installed[release] = 1
+    key = (iojs ? "iojs" : "node") " " $1
+    # For 0.x, each minor is its own release line.
     if (minor == 1 || $1 == 0) key = key "." $2
     if (key == prev) print last
     prev = key
     last = $4
+  }
+  END {
+    for (i = 1; i <= count; i++) {
+      if (releases[i] in installed) print prerelease[i]
+    }
   }')"
 
   NVM_PROTECTED=" $(nvm_ls_current) "
@@ -3043,6 +3056,8 @@ EOF
   while IFS= read -r NVM_PRUNE_VERSION; do
     case "${NVM_PRUNE_VERSION}" in '') continue ;; esac
     case "${NVM_PROTECTED}" in *" ${NVM_PRUNE_VERSION} "*) continue ;; esac
+    # `nvm uninstall` resolves aliases first, so it would uninstall what an alias with this name points to
+    [ ! -f "${NVM_ALIAS_DIR}/${NVM_PRUNE_VERSION}" ] || continue
     nvm_is_version_installed "${NVM_PRUNE_VERSION}" || continue
     NVM_VERSION_PATH="$(nvm_version_path "${NVM_PRUNE_VERSION}")"
     # Another shell may have pointed the NVM_SYMLINK_CURRENT symlink here.
@@ -5806,6 +5821,7 @@ nvm() {
         nvm_echo '  nvm uninstall --lts=<LTS name>              Uninstall using automatic alias for provided LTS line, if available.'
         nvm_echo '    --only=<categories>                       Only select from these version categories (see above)'
         nvm_echo '  nvm prune                                   Uninstall old versions, keeping the newest install per major version (per minor for 0.x), the current version, and any version an alias points to.'
+        nvm_echo '                                              Prereleases are eligible only when the exact final release is fully installed.'
         nvm_echo '                                              Versions that only an .nvmrc file needs are not detected.'
         nvm_echo '    --minor                                   Keep the newest install per minor version instead of per major version'
         nvm_echo '    --dry-run                                 Preview what would be removed, without prompting or deleting anything'
@@ -6584,12 +6600,13 @@ nvm() {
       else
         # An interrupted install (eg, with Ctrl-C) must release its lock, or the next one waits for it.
         # The traps for that are set in a subshell, so they do not replace the caller's.
-        # zsh can not resume a job with a command substitution after Ctrl-Z, so it must not be a job there.
+        # It must not be a job in zsh, which can not resume one with a command substitution after Ctrl-Z.
         nvm_is_zsh && setopt local_options no_monitor
         (
           trap nvm_release_install_lock EXIT
           trap 'exit 129' HUP
-          trap 'exit 130' INT
+          # the caller only stops too when the subshell dies of the signal, instead of exiting with 130
+          trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$; exit 130"' INT
           trap 'exit 143' TERM
 
           # Serialize concurrent installs of this version so two runs cannot race
@@ -6656,7 +6673,7 @@ nvm() {
         )
         NVM_EXIT_CODE=$?
 
-        # the subshell caught the SIGINT, so interrupt the caller too, or it goes on with its next command
+        # bash 3.2 blocks a signal while its trap runs, so there, the subshell can only exit
         if [ $NVM_EXIT_CODE -eq 130 ]; then
           command sh -c 'kill -INT "${PPID}" "$$"'
         fi

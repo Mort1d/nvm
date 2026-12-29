@@ -45,10 +45,10 @@ case "$1" in
     done
   ;;
   exit130)
-    # the same fix, but it does not interrupt the caller
+    # the same fix, but the subshell exits instead of dying of SIGINT
     mkdir -p "$RUNNER_TEMP/exit130"
     cp nvm-exec "$RUNNER_TEMP/exit130/"
-    sed '/the subshell caught the SIGINT/,/^        fi$/d' nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
+    sed -e "s/trap 'nvm_release_install_lock; exec sh -c .* INT\$/trap 'exit 130' INT/" -e '/# bash 3.2 blocks a signal/,/^        fi$/d' nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
     diff nvm.sh "$RUNNER_TEMP/exit130/nvm.sh"
     run exit130 'prompt script' bash bash $BASH_ARGS
     run exit130 'prompt script' zsh zsh -f

@@ -140,6 +140,9 @@ def prompt_after_ctrl_c():
     report("Ctrl-C: exit status", found(r"STATUS-([0-9]+)", t.output))
     t.send("trap > $HOME/after; echo SAVED-$?\n")
     t.wait(r"SAVED-\d+\s", 5)
+    if not os.path.exists(f"{home}/after"):
+        report("Ctrl-C: the shell itself", f"is gone or stuck: {clean(t.output)[-2:]}, status {t.close()}")
+        return
     before, after = (open(f"{home}/{name}").read() for name in ("before", "after"))
     report("Ctrl-C: the shell's traps are unchanged", "echo mine" in before and before == after)
 
