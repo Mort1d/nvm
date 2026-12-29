@@ -101,8 +101,12 @@ def wait_for_download(home, terminal, seconds=20):
     raise SystemExit(f"{LABEL}: the download did not start: {terminal.output!r}")
 
 
+def clean_text(text):
+    return re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[=>]|\r", "", text)
+
+
 def clean(text):
-    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[=>]|\r", "", text)
+    text = clean_text(text)
     return [line.strip() for line in text.split("\n") if line.strip() and not re.match(r"^[#=O\s.0-9%-]*$", line)]
 
 
@@ -307,4 +311,5 @@ try:
     for check in os.environ.get("CHECKS", "prompt script closed waiting random suspended").split():
         CHECKS[check]()
 finally:
-    shutil.rmtree(WORK, ignore_errors=True)
+    if __name__ == "__main__":
+        shutil.rmtree(WORK, ignore_errors=True)

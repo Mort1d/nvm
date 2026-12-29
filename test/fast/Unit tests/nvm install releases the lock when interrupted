@@ -1,0 +1,95 @@
+#!/bin/sh
+
+TEST_DIR="$(mktemp -d)" || exit 1
+export NVM_CACHE_DIR="${TEST_DIR}/cache"
+cleanup() { command rm -rf "${TEST_DIR}"; }
+trap cleanup 0
+
+die() { echo "$@"; exit 1; }
+
+NVM_DIR="${TEST_DIR}/nvm"
+HOME="${TEST_DIR}/home"
+export NVM_DIR HOME
+mkdir -p "${NVM_DIR}" "${HOME}" || die 'could not create test directories'
+unset NVM_INSTALL_THIRD_PARTY_HOOK NVM_INSTALL_LOCK_STALE NVM_INSTALL_LOCK_TIMEOUT NVM_ONLY NVM_ONLY_SELECTED
+
+: nvm.sh
+set -- --no-use
+\. ../../../nvm.sh || die 'could not source nvm.sh'
+set --
+\. ../../common.sh || die 'could not source common.sh'
+
+LOCK="$(nvm_cache_dir)/locks/v24.0.0"
+RECORDS="${TEST_DIR}/records"
+
+nvm_ls_remote() { [ "$1" = v24.0.0 ] && nvm_echo v24.0.0; }
+nvm_ls_remote_iojs() { nvm_echo 'N/A'; return 3; }
+nvm_binary_available() { return 0; }
+# pass install's downloader check on hosts without curl or wget; nothing downloads
+nvm_has_executable() { [ "$1" = curl ]; }
+nvm_download() { nvm_err 'unexpected download'; return 1; }
+# the fake node has no npm
+nvm_install_npm_if_needed() { return 0; }
+nvm_print_npm_version() { :; }
+
+# signals the shell that installs, its caller, and the running command, like Ctrl-C does with SIGINT
+interrupt() { command sh -c 'kill -s "$1" "${PPID}" "$2" "$$"' sh "${SIGNAL}" "${CALLER}"; }
+
+nvm_install_binary() {
+  [ -d "${LOCK}" ] && echo locked >> "${RECORDS}"
+  if [ -n "${SIGNAL}" ]; then interrupt; fi
+  echo finished >> "${RECORDS}"
+  make_fake_node v24.0.0
+}
+nvm_install_source() { echo source >> "${RECORDS}"; return 1; }
+nvm_err() {
+  case "$*" in
+    'Waiting for another install'*) interrupt ;;
+  esac
+}
+
+# the caller is a subshell, and may end first; reading the output waits for the shell that installs, too
+check_interrupted_install() {
+  : > "${RECORDS}" || die 'could not reset the records'
+  OUTPUT="$({
+    (
+      CALLER="$(exec sh -c 'echo "${PPID}"')"
+      nvm install v24.0.0
+      echo "went on" >> "${RECORDS}"
+    )
+    echo "exit code $?"
+  } 2>&1)"
+  case "${OUTPUT}" in
+    *"exit code ${EXPECTED}"*) ;;
+    *) die "SIG${SIGNAL} while $1: expected exit code ${EXPECTED}, got: ${OUTPUT}" ;;
+  esac
+}
+
+for CASE in HUP:129 INT:130 TERM:143; do
+  SIGNAL="${CASE%:*}"
+  EXPECTED="${CASE#*:}"
+
+  check_interrupted_install installing
+  [ "$(cat "${RECORDS}")" = locked ] || die "SIG${SIGNAL} did not stop the install: $(cat "${RECORDS}")"
+  [ ! -e "${LOCK}" ] || die "SIG${SIGNAL} left the install lock behind"
+
+  # the lock of another install, which this one waits for, is not released
+  mkdir -p "${LOCK}" || die 'could not create the lock of another install'
+  NVM_INSTALL_LOCK="${LOCK}" # like after an interrupted install, before it released its lock
+  check_interrupted_install waiting
+  unset NVM_INSTALL_LOCK
+  [ ! -s "${RECORDS}" ] || die "SIG${SIGNAL} while waiting: installed anyway: $(cat "${RECORDS}")"
+  [ -d "${LOCK}" ] || die "SIG${SIGNAL} released the lock of another install"
+  rmdir "${LOCK}" || die 'could not remove the lock of another install'
+done
+
+# an install that is not interrupted releases its lock too, and keeps the caller's traps
+SIGNAL=''
+: > "${RECORDS}" || die 'could not reset the records'
+trap 'echo TERM' TERM
+trap > "${TEST_DIR}/traps before"
+nvm install v24.0.0 >/dev/null 2>&1 || die "could not install: exit code $?"
+trap > "${TEST_DIR}/traps after"
+[ "$(cat "${RECORDS}")" = "$(printf 'locked\nfinished')" ] || die "did not install under the lock: $(cat "${RECORDS}")"
+[ ! -e "${LOCK}" ] || die 'a finished install left its lock behind'
+[ "$(cat "${TEST_DIR}/traps after")" = "$(cat "${TEST_DIR}/traps before")" ] || die "the install changed the caller's traps: $(cat "${TEST_DIR}/traps after")"

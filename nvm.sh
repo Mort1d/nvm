@@ -5009,12 +5009,12 @@ nvm_npm_global_modules() {
     fi
     # npm list can emit a usable tree before reporting dependency problems.
     # A successful command with no output gets a blank header. Print the
-    # header's line number before discarding it, even if no packages remain.
+    # header with a leading `1`, even if no packages remain.
     {
       if nvm_npm list -g --depth=0 2>/dev/null; then
         nvm_echo ''
       fi
-    } | command sed -e '1=' -e '1d' -e '/UNMET PEER DEPENDENCY/d' -e 's/^[^[:alnum:]@(]*\([[:alnum:]@(]\)/- \1/' || exit $?
+    } | command sed -e '1s/^/1/' -e '1b' -e '/UNMET PEER DEPENDENCY/d' -e 's/^[^[:alnum:]@(]*\([[:alnum:]@(]\)/- \1/' || exit $?
     # npm can be uninstalled like any other global package, which only matters if nothing was listed
     nvm_has npm || exit 5
   ) || NVM_NPM_LIST_STATUS=$?
@@ -5029,13 +5029,28 @@ nvm_npm_global_modules() {
     nvm_err "To see why, run \`nvm exec ${VERSION} npm list -g --depth=0\`."
     return 1
   fi
-  NPMLIST="${NPMLIST#1}"
+
+  # the header is the directory whose `node_modules` holds the packages
+  local NVM_GLOBAL_DIR
+  NVM_GLOBAL_DIR="${NPMLIST%%
+*}"
+  NPMLIST="${NPMLIST#"${NVM_GLOBAL_DIR}"}"
+  NVM_GLOBAL_DIR="${NVM_GLOBAL_DIR#1}"
+  # npm marks it as a link to itself when its path goes through a symlink, such as when NVM_DIR is one
+  NVM_GLOBAL_DIR="${NVM_GLOBAL_DIR% -> ./}"
 
   local INSTALLS
   INSTALLS=$(nvm_echo "${NPMLIST}" | command sed -e '/ -> / d' -e '/ (empty)/ d' -e 's/^.* \(.*@[^ ]*\).*/\1/' -e '/^npm@[^ ]*.*$/ d' -e '/^corepack@[^ ]*.*$/ d' | command xargs)
 
+  # npm v7.15+ prints a link's target relative to this global directory, and another
+  # version's can be at a different depth, so use the path of the link itself
   local LINKS
-  LINKS="$(nvm_echo "${NPMLIST}" | command sed -n 's/.* -> \(.*\)/\1/ p')"
+  LINKS="$(nvm_echo "${NPMLIST}" | command sed -n 's/^- \(@\{0,1\}[^@]*\)@.* -> /\1 / p' | while IFS=' ' read -r NVM_LINK_NAME NVM_LINK_TARGET; do
+    if [ "${NVM_LINK_TARGET#./}" != "${NVM_LINK_TARGET}" ] && [ -L "${NVM_GLOBAL_DIR}/node_modules/${NVM_LINK_NAME}" ]; then
+      NVM_LINK_TARGET="${NVM_GLOBAL_DIR}/node_modules/${NVM_LINK_NAME}"
+    fi
+    nvm_echo "${NVM_LINK_TARGET}"
+  done)"
 
   nvm_echo "${INSTALLS} //// ${LINKS}"
 }
@@ -6605,10 +6620,13 @@ nvm() {
         (
           NVM_INSTALL_LOCK=''
           trap nvm_release_install_lock EXIT
-          trap 'exit 129' HUP
-          # the caller only stops too when the subshell dies of the signal, instead of exiting with 130
-          trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$; exit 130"' INT
-          trap 'exit 143' TERM
+          # bash also runs that when a signal kills the subshell
+          if [ -z "${BASH_VERSION-}" ]; then
+            trap 'exit 129' HUP
+            # the caller only stops too when the subshell dies of the signal, instead of exiting with 130
+            trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$; exit 130"' INT
+            trap 'exit 143' TERM
+          fi
 
           # Serialize concurrent installs of this version so two runs cannot race
           # on its version directory (one replacing it while the other reads it).
@@ -6673,11 +6691,6 @@ nvm() {
           exit $NVM_EXIT_CODE
         )
         NVM_EXIT_CODE=$?
-
-        # bash 3.2 blocks a signal while its trap runs, so there, the subshell can only exit
-        if [ $NVM_EXIT_CODE -eq 130 ]; then
-          command sh -c 'kill -INT "${PPID}" "$$"'
-        fi
       fi
 
       if [ $NVM_EXIT_CODE -eq 0 ] && ! nvm_validate_install "${NVM_VERSION}"; then

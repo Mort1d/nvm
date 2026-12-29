@@ -33,6 +33,31 @@ case "$1" in
   mksh) both mksh mksh ;;
   mac-bash) both bash3.2 /bin/bash $BASH_ARGS ;;
   mac-zsh) both zsh /bin/zsh -f ;;
+  ctx-bash-*)
+    TAG="${1#ctx-bash-}"
+    docker run --rm -e TAG="$TAG" -v "$PWD/lab:/lab" -v "$RUNNER_TEMP:/tmp/runner" "bash:$TAG" sh -c '
+      apk add --no-cache python3 curl xz tar libstdc++ procps >/dev/null || exit 1
+      python3 /lab/mirror.py 47001 /tmp/runner/dist 0 & python3 /lab/mirror.py 47002 /tmp/runner/dist 1000000 & python3 /lab/mirror.py 47003 /tmp/runner/dist 6000000 &
+      sleep 2
+      for v in base fix; do
+        python3 /lab/contexts.py "$v bash-$TAG" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v.txt" 2>&1 &
+        PIDS="$PIDS $!"
+      done; wait $PIDS' sh "$MUSL_VERSION"
+  ;;
+  ctx-*)
+    case "$1" in
+      ctx-bash) set -- bash bash $BASH_ARGS ;;
+      ctx-zsh) set -- zsh zsh -f ;;
+      ctx-ksh93) set -- ksh93 ksh ;;
+      ctx-busybox) set -- busybox busybox ash ;;
+      *) set -- "${1#ctx-}" "${1#ctx-}" ;;
+    esac
+    label="$1"; shift
+    for v in base fix; do
+      python3 lab/contexts.py "$v $label" "$RUNNER_TEMP/$v/nvm.sh" "$NODE_VERSION" "$@" > "$OUT/$label-$v.txt" 2>&1 &
+      CHECK_PIDS="${CHECK_PIDS} $!"
+    done
+  ;;
   releases)
     # older versions only accept a mirror without a port
     sudo nohup python3 lab/mirror.py 80 "$RUNNER_TEMP/dist" 1000000 127.0.0.1 >/dev/null 2>&1 &
@@ -48,7 +73,7 @@ case "$1" in
     # the same fix, but the subshell exits instead of dying of SIGINT
     mkdir -p "$RUNNER_TEMP/exit130"
     cp nvm-exec "$RUNNER_TEMP/exit130/"
-    sed -e "s/trap 'nvm_release_install_lock; exec sh -c .* INT\$/trap 'exit 130' INT/" -e '/# bash 3.2 blocks a signal/,/^        fi$/d' nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
+    sed -e 's/^          if \[ -z "\${BASH_VERSION-}" \]; then$/          if true; then/' -e "s/^            trap 'nvm_release_install_lock; exec sh.*/            trap 'exit 130' INT/" nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
     diff nvm.sh "$RUNNER_TEMP/exit130/nvm.sh"
     run exit130 'prompt script' bash bash $BASH_ARGS
     run exit130 'prompt script' zsh zsh -f
