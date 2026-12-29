@@ -92,8 +92,9 @@ def wait_for_download(home, terminal, seconds=20):
     start = time.time()
     while time.time() - start < seconds:
         terminal.read(0.05)
-        if any(os.path.getsize(p) for p in glob.glob(home + "/.nvm/.cache/bin/*/*.unverified.*/*") if os.path.exists(p)):
-            return
+        for path in glob.glob(home + "/.nvm/.cache/bin/*/*.unverified.*/*") + glob.glob(home + "/.nvm/.cache/bin/*/*.tar.*"):
+            if os.path.isfile(path) and os.path.getsize(path):
+                return
     raise SystemExit(f"{LABEL}: the download did not start: {terminal.output!r}")
 
 
@@ -118,9 +119,8 @@ def prompt_after_ctrl_c():
     t.send('. "$NVM_DIR/nvm.sh"; trap "echo mine" USR1; echo SOURCED-$?\n')
     if t.wait(r"SOURCED-\d+\s", 10) is None:
         raise SystemExit(f"{LABEL}: nvm.sh was not sourced: {t.output!r}")
-    t.send("trap; echo TRAPS-END\n")
-    t.wait(r"TRAPS-END\s*\n.*READY> ", 5)
-    traps = [l for l in clean(t.output) if "mine" in l or "nvm" in l]
+    t.send("trap > $HOME/before; echo SAVED-$?\n")
+    t.wait(r"SAVED-\d+\s", 5)
 
     t.send(f"nvm install {VERSION}; echo NEXT-COMMAND-RAN\n")
     wait_for_download(home, t)
@@ -134,9 +134,10 @@ def prompt_after_ctrl_c():
     t.send("echo STATUS-$?\n")
     t.wait(r"STATUS-\d+\s", 5)
     report("Ctrl-C: exit status", found(r"STATUS-([0-9]+)", t.output))
-    t.send("trap; echo TRAPS-END\n")
-    t.wait(r"TRAPS-END\s*\n.*READY> ", 5)
-    report("Ctrl-C: the shell's traps are unchanged", [l for l in clean(t.output) if "mine" in l or "nvm" in l] == traps)
+    t.send("trap > $HOME/after; echo SAVED-$?\n")
+    t.wait(r"SAVED-\d+\s", 5)
+    before, after = (open(f"{home}/{name}").read() for name in ("before", "after"))
+    report("Ctrl-C: the shell's traps are unchanged", "echo mine" in before and before == after)
 
     t.send(f"NVM_INSTALL_LOCK_TIMEOUT=8; NVM_NODEJS_ORG_MIRROR={FAST}; nvm install {VERSION}; echo SECOND-$?\n")
     seconds = t.wait(r"SECOND-\d+\s", 60)
@@ -186,6 +187,45 @@ def waiting_for_another_install():
     t.close()
 
 
+def suspended():
+    """Ctrl-Z, then `fg`."""
+    home = new_home("suspended")
+    t = Terminal(INTERACTIVE, SLOW.replace("47002", "47003"), home)
+    t.wait("READY> ", 5)
+    t.send(f'. "$NVM_DIR/nvm.sh"; nvm install {VERSION}\n')
+    wait_for_download(home, t)
+    t.send("\x1a")
+    seconds = t.wait("READY> ", 4)
+    report("Ctrl-Z: prompt is back after", "never" if seconds is None else f"{seconds:.1f} s")
+    if seconds is None:
+        t.close()
+        return
+    report("Ctrl-Z: lock kept by the suspended install", locks(home))
+    t.send("fg\n")
+    t.wait("READY> ", 40)
+    time.sleep(0.5)
+    report("Ctrl-Z, then fg: binary in place, lock", f"{bool(glob.glob(f'{home}/.nvm/versions/node/v{VERSION}/bin/node'))}, {locks(home)}")
+    t.close()
+
+
+def source_build():
+    """Ctrl-C while `make` compiles."""
+    home = new_home("source")
+    t = Terminal(INTERACTIVE, FAST, home)
+    t.wait("READY> ", 5)
+    t.send(f'. "$NVM_DIR/nvm.sh"; nvm install -s {VERSION}; echo NEXT-COMMAND-RAN\n')
+    if t.wait(r"(g\+\+|clang\+\+|c\+\+|ccache|touch|\bcc) .*\n", 180) is None:
+        report("source build: did not start compiling", clean(t.output)[-3:])
+        t.close()
+        return
+    time.sleep(2)
+    t.send("\x03")
+    seconds = t.wait("READY> ", 30)
+    time.sleep(0.5)
+    report("source build, Ctrl-C: prompt, next command ran, lock", f"{seconds and round(seconds, 1)} s, {'NEXT-COMMAND-RAN' in t.output}, {locks(home)}")
+    t.close()
+
+
 def random_moments(count):
     """Ctrl-C at random moments of a fast install, in one shell."""
     home = new_home("random")
@@ -214,12 +254,12 @@ def random_moments(count):
     t.close()
 
 
+CHECKS = {
+    "prompt": prompt_after_ctrl_c, "script": script_after_ctrl_c, "closed": terminal_closed, "waiting": waiting_for_another_install,
+    "random": lambda: random_moments(int(os.environ.get("RANDOM_ROUNDS", "12"))), "suspended": suspended, "source": source_build}
+
 try:
-    prompt_after_ctrl_c()
-    script_after_ctrl_c()
-    terminal_closed()
-    waiting_for_another_install()
-    if os.environ.get("RANDOM_ROUNDS"):
-        random_moments(int(os.environ["RANDOM_ROUNDS"]))
+    for check in os.environ.get("CHECKS", "prompt script closed waiting random suspended").split():
+        CHECKS[check]()
 finally:
     shutil.rmtree(WORK, ignore_errors=True)
