@@ -14,7 +14,9 @@ run() { # version, checks, label, shell...
   shift 3
   { CHECKS="$checks" python3 lab/ctrl_c.py "$label $v" "$RUNNER_TEMP/$v/nvm.sh" "$NODE_VERSION" "$@" || echo "$label $v: the check itself failed"; } \
     > "$OUT/$label-$v-${checks%% *}.txt" 2>&1 &
+  CHECK_PIDS="${CHECK_PIDS} $!"
 }
+both_source() { for v in base fix; do run $v source "$@"; done; }
 both() { for v in base fix; do run $v 'prompt script closed waiting random suspended' "$@"; done; }
 
 version base "$(cat lab/BASE)"
@@ -32,6 +34,11 @@ case "$1" in
   mac-bash) both bash3.2 /bin/bash $BASH_ARGS ;;
   mac-zsh) both zsh /bin/zsh -f ;;
   releases)
+    # older versions only accept a mirror without a port
+    sudo nohup python3 lab/mirror.py 80 "$RUNNER_TEMP/dist" 1000000 127.0.0.1 >/dev/null 2>&1 &
+    sudo nohup python3 lab/mirror.py 80 "$RUNNER_TEMP/dist" 0 127.0.0.2 >/dev/null 2>&1 &
+    sleep 2
+    export SLOW=http://127.0.0.1 FAST=http://127.0.0.2
     for v in v0.40.6 v0.40.7 v0.42.0; do
       version $v "refs/tags/$v"
       run $v prompt bash bash $BASH_ARGS
@@ -47,11 +54,15 @@ case "$1" in
     run exit130 'prompt script' zsh zsh -f
     run exit130 'prompt script' dash dash
   ;;
-  source)
-    run base source bash bash $BASH_ARGS
-    run fix source bash bash $BASH_ARGS
+  mac-dash) both dash /bin/dash ;;
+  source*)
+    NODE_VERSION="$SOURCE_VERSION"
+    case "$1" in
+      source) both_source bash bash $BASH_ARGS ;;
+      source-zsh) both_source zsh zsh -f ;;
+      source-dash) both_source dash dash ;;
+    esac
   ;;
-  source-zsh) run fix source zsh zsh -f ;;
 esac
-wait
+for pid in $CHECK_PIDS; do wait "$pid"; done
 for f in "$OUT"/*.txt; do echo; cat "$f"; done

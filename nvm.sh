@@ -6582,12 +6582,12 @@ nvm() {
         fi
         NVM_EXIT_CODE=0
       else
-        # The traps release the lock when the install is interrupted, eg with Ctrl-C.
-        # They are set in a subshell, which leaves the caller's traps alone.
+        # An interrupted install (eg, with Ctrl-C) must release its lock, or the next one waits for it.
+        # The traps for that are set in a subshell, so they do not replace the caller's.
         (
           trap 'nvm_release_install_lock; exit 129' HUP
-          # the caller is only interrupted too when the subshell dies of SIGINT, instead of exiting;
-          # `$$` is the caller here, but it is this process after an `exec`
+          # the caller only stops too if the subshell dies of SIGINT, instead of exiting with 130;
+          # `$$` is still the caller in a subshell, but the `sh` that replaces it has its process ID
           trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$"' INT
           trap 'nvm_release_install_lock; exit 143' TERM
 

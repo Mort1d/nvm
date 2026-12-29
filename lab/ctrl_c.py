@@ -16,7 +16,8 @@ import time
 
 LABEL, NVM_SH, VERSION = sys.argv[1:4]
 SHELL = sys.argv[4:]
-SLOW, FAST = "http://127.0.0.1:47002", "http://127.0.0.1:47001"
+SLOW = os.environ.get("SLOW", "http://127.0.0.1:47002")
+FAST = os.environ.get("FAST", "http://127.0.0.1:47001")
 WORK = tempfile.mkdtemp(prefix="ctrlc-")
 INTERACTIVE = SHELL + ["-i"]
 
@@ -190,21 +191,27 @@ def waiting_for_another_install():
 def suspended():
     """Ctrl-Z, then `fg`."""
     home = new_home("suspended")
-    t = Terminal(INTERACTIVE, SLOW.replace("47002", "47003"), home)
+    t = Terminal(INTERACTIVE, "http://127.0.0.1:47003", home)
     t.wait("READY> ", 5)
     t.send(f'. "$NVM_DIR/nvm.sh"; nvm install {VERSION}\n')
     wait_for_download(home, t)
+
+    def installed(seconds):
+        start = time.time()
+        while time.time() - start < seconds:
+            t.read(0.1)
+            if glob.glob(f"{home}/.nvm/versions/node/v{VERSION}/bin/node") and not locks(home):
+                return True
+        return False
+
     t.send("\x1a")
-    seconds = t.wait("READY> ", 4)
-    report("Ctrl-Z: prompt is back after", "never" if seconds is None else f"{seconds:.1f} s")
+    seconds = t.wait("READY> ", 2)
     if seconds is None:
-        t.close()
-        return
-    report("Ctrl-Z: lock kept by the suspended install", locks(home))
-    t.send("fg\n")
-    t.wait("READY> ", 40)
-    time.sleep(0.5)
-    report("Ctrl-Z, then fg: binary in place, lock", f"{bool(glob.glob(f'{home}/.nvm/versions/node/v{VERSION}/bin/node'))}, {locks(home)}")
+        report("Ctrl-Z: is ignored, installed, lock left behind", f"{installed(30)}, {locks(home)}")
+    else:
+        report("Ctrl-Z: prompt is back after", f"{seconds:.1f} s, lock kept: {locks(home)}")
+        t.send("fg\n")
+        report("Ctrl-Z, then fg: installed, lock left behind", f"{installed(30)}, {locks(home)}")
     t.close()
 
 
@@ -214,11 +221,14 @@ def source_build():
     t = Terminal(INTERACTIVE, FAST, home)
     t.wait("READY> ", 5)
     t.send(f'. "$NVM_DIR/nvm.sh"; nvm install -s {VERSION}; echo NEXT-COMMAND-RAN\n')
-    if t.wait(r"(g\+\+|clang\+\+|c\+\+|ccache|touch|\bcc) .*\n", 180) is None:
-        report("source build: did not start compiling", clean(t.output)[-3:])
-        t.close()
-        return
-    time.sleep(2)
+    start = time.time()
+    while not glob.glob(home + "/.nvm/.cache/src/*/files/out/Release/**/*.o", recursive=True):
+        t.read(0.2)
+        if time.time() - start > 240 or re.search(r"NEXT-COMMAND-RAN\s*\n", t.output[200:]):
+            report("source build: did not start compiling", clean(t.output)[-6:])
+            t.close()
+            return
+    report("source build: compiling, lock", locks(home))
     t.send("\x03")
     seconds = t.wait("READY> ", 30)
     time.sleep(0.5)

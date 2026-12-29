@@ -9,6 +9,7 @@ permissions:
 
 env:
   NODE_VERSION: 22.21.1
+  SOURCE_VERSION: 24.24.0
 
 jobs:
   terminal:
@@ -18,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [bash, zsh, dash, busybox, ksh93, mksh, releases, exit130, source, source-zsh, mac-bash, mac-zsh]
+        group: [bash, zsh, dash, busybox, ksh93, mksh, releases, exit130, source, source-zsh, source-dash, mac-bash, mac-zsh, mac-dash]
     steps:
       - uses: actions/checkout@v6
       - name: Shells
@@ -27,7 +28,7 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y -qq zsh dash ksh mksh busybox-static >/dev/null
             dpkg -s bash zsh dash ksh93u+m mksh busybox-static 2>/dev/null | grep -E '^(Package|Version)'
           else
-            sw_vers; /bin/bash --version | head -1; /bin/zsh --version
+            sw_vers; /bin/bash --version | head -1; /bin/zsh --version; ls -l /bin/dash
           fi
       - name: A local mirror of nodejs.org, at three speeds
         run: |
@@ -37,7 +38,11 @@ jobs:
           esac
           mkdir -p "$RUNNER_TEMP/dist/v$NODE_VERSION"
           curl -fsS --retry 5 https://nodejs.org/dist/index.tab -o "$RUNNER_TEMP/dist/index.tab"
-          for f in "$FILE" "node-v$NODE_VERSION.tar.xz" SHASUMS256.txt; do curl -fsS --retry 5 "https://nodejs.org/dist/v$NODE_VERSION/$f" -o "$RUNNER_TEMP/dist/v$NODE_VERSION/$f"; done
+          for f in "$FILE" SHASUMS256.txt; do curl -fsS --retry 5 "https://nodejs.org/dist/v$NODE_VERSION/$f" -o "$RUNNER_TEMP/dist/v$NODE_VERSION/$f"; done
+          if [ "${{ startsWith(matrix.group, 'source') }}" = true ]; then
+            mkdir -p "$RUNNER_TEMP/dist/v$SOURCE_VERSION"
+            for f in "node-v$SOURCE_VERSION.tar.xz" SHASUMS256.txt; do curl -fsS --retry 5 "https://nodejs.org/dist/v$SOURCE_VERSION/$f" -o "$RUNNER_TEMP/dist/v$SOURCE_VERSION/$f"; done
+          fi
           nohup python3 lab/mirror.py 47001 "$RUNNER_TEMP/dist" 0 >/dev/null 2>&1 &
           nohup python3 lab/mirror.py 47002 "$RUNNER_TEMP/dist" 1000000 >/dev/null 2>&1 &
           nohup python3 lab/mirror.py 47003 "$RUNNER_TEMP/dist" 6000000 >/dev/null 2>&1 &
