@@ -89,9 +89,11 @@ for CASE in 'HUP:returned 129\n' 'INT:' 'TERM:returned 143\n'; do
   check_install "NVM_INSTALL_LOCK='${LOCK}'" "${RETURNED}lock left"
   rmdir "${LOCK}" || die 'could not remove the lock of another install'
 
-  # a signal that the caller ignores does not stop the install
-  check_install "trap '' ${SIGNAL}" 'locked\nfinished\nagain\nreturned 0'
-  nvm uninstall v24.0.0 >/dev/null 2>&1 || die 'could not uninstall the installed version'
+  # a signal that the caller ignores does not stop the install; zsh itself does not ignore it in subshells
+  if ! nvm_is_zsh; then
+    check_install "trap '' ${SIGNAL}" 'locked\nfinished\nagain\nreturned 0'
+    nvm uninstall v24.0.0 >/dev/null 2>&1 || die 'could not uninstall the installed version'
+  fi
 done
 
 # it does not install without the lock

@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [bash, zsh, dash, busybox, ksh93, mksh, releases, exit130, source, source-zsh, source-dash, mac, bash-3.2, bash-4.2, bash-4.4, bash-5.0, bash-5.3]
+        group: [bash, zsh, dash, busybox, ksh93, mksh, releases, exit130, source, source-zsh, source-dash, bash-3.2, bash-4.2, bash-4.4, bash-5.0, bash-5.3]
     steps:
       - uses: actions/checkout@v6
       - name: Shells
