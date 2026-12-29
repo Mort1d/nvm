@@ -86,7 +86,8 @@ case "$1" in
     # the same fix, but the subshell exits instead of dying of SIGINT
     mkdir -p "$RUNNER_TEMP/exit130"
     cp nvm-exec "$RUNNER_TEMP/exit130/"
-    sed -e 's/^          if \[ -z "\${BASH_VERSION-}" \]; then$/          if true; then/' -e "s/^            trap 'nvm_release_install_lock; exec sh.*/            trap 'exit 130' INT/" nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
+    sed -e 's/^          if \[ -z "\${BASH_VERSION-}" \] && ! trap .*; then$/          if true; then/' -e "s/^            trap 'trap .* HUP INT TERM; nvm_release_install_lock; trap - INT; .*/            trap 'exit 130' INT/" nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
+    [ "$(diff nvm.sh "$RUNNER_TEMP/exit130/nvm.sh" | grep -c '^>')" = 2 ] || { echo 'the variant was not made'; exit 1; }
     diff nvm.sh "$RUNNER_TEMP/exit130/nvm.sh"
     run exit130 'prompt script' bash bash $BASH_ARGS
     run exit130 'prompt script' zsh zsh -f
