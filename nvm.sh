@@ -6603,6 +6603,7 @@ nvm() {
         # It must not be a job in zsh, which can not resume one with a command substitution after Ctrl-Z.
         nvm_is_zsh && setopt local_options no_monitor
         (
+          NVM_INSTALL_LOCK=''
           trap nvm_release_install_lock EXIT
           trap 'exit 129' HUP
           # the caller only stops too when the subshell dies of the signal, instead of exiting with 130
