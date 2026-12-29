@@ -30,6 +30,8 @@ class Terminal:
         full = {
             "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", "TERM": "xterm", "HOME": home, "NVM_DIR": home + "/.nvm",
             "NVM_NODEJS_ORG_MIRROR": mirror, "PS1": "READY> ", "PROMPT": "READY> ", "ENV": "", "LC_ALL": "C", **env}
+        # native Windows programs need these
+        full.update({k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "USERPROFILE")})
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             # a background job of a script starts with these ignored
@@ -130,6 +132,7 @@ def prompt_after_ctrl_c():
     seconds = t.wait("READY> ", 15)
     report("Ctrl-C: prompt is back after", "never" if seconds is None else f"{seconds:.1f} s")
     report("Ctrl-C: the next command on that line ran", "NEXT-COMMAND-RAN" in t.output)
+    report("Ctrl-C: nvm went on to a source build", "trying source" in t.output)
     time.sleep(0.3)
     report("Ctrl-C: lock left behind", locks(home))
     t.send("echo STATUS-$?\n")
@@ -141,7 +144,7 @@ def prompt_after_ctrl_c():
     report("Ctrl-C: the shell's traps are unchanged", "echo mine" in before and before == after)
 
     t.send(f"NVM_INSTALL_LOCK_TIMEOUT=8; NVM_NODEJS_ORG_MIRROR={FAST}; nvm install {VERSION}; echo SECOND-$?\n")
-    seconds = t.wait(r"SECOND-\d+\s", 60)
+    seconds = t.wait(r"SECOND-\d+\s", 120)
     report("second install: exit status, seconds", f"{found(r'SECOND-([0-9]+)', t.output)}, {seconds and round(seconds, 1)}")
     report("second install: output", " | ".join(l for l in clean(t.output) if re.search("Waiting|Timed out|Now using", l)))
     t.close()
@@ -236,6 +239,35 @@ def source_build():
     t.close()
 
 
+def source_suspended():
+    """Ctrl-Z and `fg` while `make` compiles."""
+    home = new_home("source-suspended")
+    t = Terminal(INTERACTIVE, FAST, home)
+    t.wait("READY> ", 5)
+    t.send(f'. "$NVM_DIR/nvm.sh"; nvm install -s {VERSION}; echo NEXT-COMMAND-RAN\n')
+
+    def objects():
+        return len(glob.glob(home + "/.nvm/.cache/src/*/files/out/Release/**/*.o", recursive=True))
+
+    start = time.time()
+    while not objects() and time.time() - start < 150:
+        t.read(0.2)
+    t.send("\x1a")
+    back = t.wait("READY> ", 4) is not None
+    t.read(0.5)
+    failed = "failed!" in t.output
+    if back:
+        t.send("fg\n")
+        t.read(1)
+    first = objects()
+    end = time.time() + 15
+    while time.time() < end:
+        t.read(0.05)
+    report("source build, Ctrl-Z: prompt, nvm said it failed", f"{back}, {failed}")
+    report("source build, Ctrl-Z (and fg): still compiling", f"{objects() > first} ({first} -> {objects()} object files)")
+    t.close()
+
+
 def random_moments(count):
     """Ctrl-C at random moments of a fast install, in one shell."""
     home = new_home("random")
@@ -266,7 +298,7 @@ def random_moments(count):
 
 CHECKS = {
     "prompt": prompt_after_ctrl_c, "script": script_after_ctrl_c, "closed": terminal_closed, "waiting": waiting_for_another_install,
-    "random": lambda: random_moments(int(os.environ.get("RANDOM_ROUNDS", "12"))), "suspended": suspended, "source": source_build}
+    "random": lambda: random_moments(int(os.environ.get("RANDOM_ROUNDS", "12"))), "suspended": suspended, "source": source_build, "source-suspended": source_suspended}
 
 try:
     for check in os.environ.get("CHECKS", "prompt script closed waiting random suspended").split():

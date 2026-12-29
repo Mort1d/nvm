@@ -1,6 +1,7 @@
 """A local copy of nodejs.org/dist: mirror.py <port> <directory> <bytes per second for archives, 0 for no limit> [address]"""
 import functools
 import http.server
+import os
 import sys
 import time
 
@@ -26,4 +27,4 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             pass
 
 
-http.server.ThreadingHTTPServer((sys.argv[4] if len(sys.argv) > 4 else "127.0.0.1", int(sys.argv[1])), functools.partial(Handler, directory=sys.argv[2])).serve_forever()
+http.server.ThreadingHTTPServer((sys.argv[4] if len(sys.argv) > 4 else "127.0.0.1", int(sys.argv[1])), functools.partial(Handler, directory=os.path.abspath(sys.argv[2]))).serve_forever()

@@ -16,7 +16,7 @@ run() { # version, checks, label, shell...
     > "$OUT/$label-$v-${checks%% *}.txt" 2>&1 &
   CHECK_PIDS="${CHECK_PIDS} $!"
 }
-both_source() { for v in base fix; do run $v source "$@"; done; }
+both_source() { for v in base fix; do run $v 'source source-suspended' "$@"; done; }
 both() { for v in base fix; do run $v 'prompt script closed waiting random suspended' "$@"; done; }
 
 version base "$(cat lab/BASE)"
@@ -48,13 +48,25 @@ case "$1" in
     # the same fix, but the subshell exits instead of dying of SIGINT
     mkdir -p "$RUNNER_TEMP/exit130"
     cp nvm-exec "$RUNNER_TEMP/exit130/"
-    sed "s/; exec sh -c .* INT\$/; exit 130' INT/" nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
+    sed "s/; trap - INT; sh -c .* INT\$/; exit 130' INT/" nvm.sh > "$RUNNER_TEMP/exit130/nvm.sh"
     diff nvm.sh "$RUNNER_TEMP/exit130/nvm.sh"
     run exit130 'prompt script' bash bash $BASH_ARGS
     run exit130 'prompt script' zsh zsh -f
     run exit130 'prompt script' dash dash
   ;;
   mac-dash) both dash /bin/dash ;;
+  bash-*)
+    # other versions of bash, in the images of the Docker library, with musl binaries of node
+    TAG="${1#bash-}"
+    docker run --rm -e TAG="$TAG" -v "$PWD/lab:/lab" -v "$RUNNER_TEMP:/tmp/runner" "bash:$TAG" sh -c '
+      apk add --no-cache python3 curl xz tar libstdc++ procps >/dev/null || exit 1
+      python3 /lab/mirror.py 47001 /tmp/runner/dist 0 & python3 /lab/mirror.py 47002 /tmp/runner/dist 1000000 & python3 /lab/mirror.py 47003 /tmp/runner/dist 6000000 &
+      sleep 2; bash --version | head -1
+      for v in base fix; do
+        CHECKS="prompt script closed waiting random suspended" python3 /lab/ctrl_c.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-prompt.txt" 2>&1 &
+        PIDS="$PIDS $!"
+      done; wait $PIDS' sh "$MUSL_VERSION"
+  ;;
   source*)
     NODE_VERSION="$SOURCE_VERSION"
     case "$1" in

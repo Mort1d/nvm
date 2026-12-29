@@ -6584,11 +6584,13 @@ nvm() {
       else
         # An interrupted install (eg, with Ctrl-C) must release its lock, or the next one waits for it.
         # The traps for that are set in a subshell, so they do not replace the caller's.
+        # zsh can not resume a subshell with a command substitution after Ctrl-Z, so do not make it a job there.
+        nvm_is_zsh && setopt local_options no_monitor
         (
           trap 'nvm_release_install_lock; exit 129' HUP
           # the caller only stops too if the subshell dies of SIGINT, instead of exiting with 130;
-          # `$$` is still the caller in a subshell, but the `sh` that replaces it has its process ID
-          trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$"' INT
+          # `$PPID` is the subshell, since `$$` is the caller there, and bash only heeds the signal if `sh` dies of it too
+          trap 'nvm_release_install_lock; trap - INT; sh -c "kill -INT \$PPID \$\$"' INT
           trap 'nvm_release_install_lock; exit 143' TERM
 
           # Serialize concurrent installs of this version so two runs cannot race
