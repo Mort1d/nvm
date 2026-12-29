@@ -83,8 +83,8 @@ def ctrl_c_three_times(argv, first=None):
     return result
 
 
-def group_term_twice():
-    """What `timeout` does: SIGTERM to the script, then to its group."""
+def stopped_by_timeout(twice=False):
+    """What GNU `timeout` does: SIGTERM to the script, then to its group. Or: to the group, twice within a millisecond."""
     global count
     count += 1
     home = c.new_home(f"o{count}")
@@ -96,8 +96,11 @@ def group_term_twice():
     end = time.time() + 20
     while time.time() < end and not any(os.path.isfile(f) and os.path.getsize(f) for f in c.glob.glob(home + "/.nvm/.cache/bin/*/*.unverified.*/*")):
         time.sleep(0.05)
-    os.killpg(p.pid, signal.SIGTERM)
-    time.sleep(0.001)
+    if twice:
+        os.killpg(p.pid, signal.SIGTERM)
+        time.sleep(0.001)
+    else:
+        os.kill(p.pid, signal.SIGTERM)
     try:
         os.killpg(p.pid, signal.SIGTERM)
     except OSError:
@@ -116,7 +119,8 @@ CHECKS = {
     "terminal closed, script": script_closed,
     "three Ctrl-C at a prompt": lambda: ctrl_c_three_times(c.INTERACTIVE, PROMPT),
     "three Ctrl-C, script": lambda: ctrl_c_three_times(c.SHELL + ["HOME/script.sh"]),
-    "SIGTERM twice to the group": group_term_twice,
+    "SIGTERM like `timeout` does": stopped_by_timeout,
+    "SIGTERM twice within 1 ms": lambda: stopped_by_timeout(twice=True),
 }
 # all of them, or only one of them, by its number
 only = os.environ.get("OFTEN")

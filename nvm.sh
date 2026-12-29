@@ -6619,14 +6619,15 @@ nvm() {
         nvm_is_zsh && setopt local_options no_monitor
         (
           NVM_INSTALL_LOCK=''
-          # ignore more signals meanwhile; closing a terminal sends two
+          # More signals must not stop the release; closing a terminal sends two.
+          # A signal that the caller ignores stays ignored.
           trap 'trap "" HUP INT TERM; nvm_release_install_lock' EXIT
-          trap 'exit 129' HUP
-          trap 'exit 143' TERM
+          trap | nvm_grep -q "'' \(SIG\)*HUP$" || trap 'exit 129' HUP
+          trap | nvm_grep -q "'' \(SIG\)*TERM$" || trap 'exit 143' TERM
           # The caller only stops too if the subshell dies of the SIGINT, instead of exiting with 130.
           # bash does that by itself, after the EXIT trap.
-          if [ -z "${BASH_VERSION-}" ]; then
-            trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$; exit 130"' INT
+          if [ -z "${BASH_VERSION-}" ] && ! trap | nvm_grep -q "'' INT$"; then
+            trap 'trap "" HUP INT TERM; nvm_release_install_lock; trap - INT; exec sh -c "kill -INT \$\$; exit 130"' INT
           fi
 
           # Serialize concurrent installs of this version so two runs cannot race

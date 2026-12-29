@@ -20,7 +20,7 @@ both_source() { for v in base fix; do run $v 'source source-suspended' "$@"; don
 often() { # version, label, shell...: signals that come more than once, many times
   local v="$1" label="$2"
   shift 2
-  for n in 0 1 2 3 4; do
+  for n in 0 1 2 3 4 5; do
     OFTEN=$n python3 lab/often.py "$label $v" "$RUNNER_TEMP/$v/nvm.sh" "$NODE_VERSION" "$@" > "$OUT/$label-$v-often-$n.txt" 2>&1 &
     CHECK_PIDS="${CHECK_PIDS} $!"
   done
@@ -39,8 +39,13 @@ case "$1" in
   busybox) both busybox busybox ash ;;
   ksh93) both ksh93 ksh ;;
   mksh) both mksh mksh ;;
-  mac-bash) both bash3.2 /bin/bash $BASH_ARGS ;;
-  mac-zsh) both zsh /bin/zsh -f ;;
+  mac) # one shell after another, since the runners for macOS are few
+    for shell in "macOS-bash-3.2 /bin/bash $BASH_ARGS" 'macOS-zsh /bin/zsh -f' 'macOS-dash /bin/dash'; do
+      both $shell
+      for pid in $CHECK_PIDS; do wait "$pid"; done
+      CHECK_PIDS=''
+    done
+  ;;
   ctx-bash-*)
     TAG="${1#ctx-bash-}"
     docker run --rm -e TAG="$TAG" -v "$PWD/lab:/lab" -v "$RUNNER_TEMP:/tmp/runner" "bash:$TAG" sh -c '
@@ -87,7 +92,6 @@ case "$1" in
     run exit130 'prompt script' zsh zsh -f
     run exit130 'prompt script' dash dash
   ;;
-  mac-dash) both dash /bin/dash ;;
   bash-*)
     # other versions of bash, in the images of the Docker library, with musl binaries of node
     TAG="${1#bash-}"
@@ -98,7 +102,7 @@ case "$1" in
       for v in base fix; do
         CHECKS="plain prompt script closed waiting random suspended" python3 /lab/ctrl_c.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-prompt.txt" 2>&1 &
         PIDS="$PIDS $!"
-        for n in 0 1 2 3 4; do
+        for n in 0 1 2 3 4 5; do
           OFTEN=$n python3 /lab/often.py "bash-$TAG $v" "/tmp/runner/$v/nvm.sh" "$1" bash --norc --noprofile > "/tmp/runner/out/bash-$TAG-$v-often-$n.txt" 2>&1 &
           PIDS="$PIDS $!"
         done
