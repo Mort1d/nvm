@@ -6582,67 +6582,79 @@ nvm() {
         fi
         NVM_EXIT_CODE=0
       else
-        # Serialize concurrent installs of this version so two runs cannot race
-        # on its version directory (one replacing it while the other reads it).
-        if ! nvm_acquire_install_lock "${NVM_VERSION}"; then
-          return 1
-        fi
+        # The traps release the lock when the install is interrupted, eg with Ctrl-C.
+        # They are set in a subshell, which leaves the caller's traps alone.
+        (
+          trap 'nvm_release_install_lock; exit 129' HUP
+          # the caller is only interrupted too when the subshell dies of SIGINT, instead of exiting;
+          # `$$` is the caller here, but it is this process after an `exec`
+          trap 'nvm_release_install_lock; exec sh -c "kill -INT \$\$"' INT
+          trap 'nvm_release_install_lock; exit 143' TERM
 
-        # another install may have finished while this one waited for the lock
-        if nvm_is_version_installed "${NVM_VERSION}" && nvm_validate_install "${NVM_VERSION}" 2>/dev/null; then
-          nvm_err "${NVM_VERSION} is already installed."
-        else
-          if [ "_${NVM_OS}" = "_freebsd" ]; then
-            # node.js and io.js do not have a FreeBSD binary
-            NVM_nobinary=1
-            nvm_err "Currently, there is no binary for FreeBSD"
-          elif [ "_$NVM_OS" = "_openbsd" ]; then
-            # node.js and io.js do not have a OpenBSD binary
-            NVM_nobinary=1
-            nvm_err "Currently, there is no binary for OpenBSD"
-          elif [ "_${NVM_OS}" = "_sunos" ]; then
-            # Not all node/io.js versions have a Solaris binary
-            if ! nvm_has_solaris_binary "${NVM_VERSION}"; then
-              NVM_nobinary=1
-              nvm_err "Currently, there is no binary of version ${NVM_VERSION} for SunOS"
-            fi
+          # Serialize concurrent installs of this version so two runs cannot race
+          # on its version directory (one replacing it while the other reads it).
+          if ! nvm_acquire_install_lock "${NVM_VERSION}"; then
+            exit 1
           fi
 
-          # a local, since bash 3.2 in POSIX mode keeps a prefix assignment on a function call after it returns
-          local NVM_INSTALL_NO_PROGRESS
-          NVM_INSTALL_NO_PROGRESS="${NVM_NO_PROGRESS:-${NVM_noprogress}}"
-          local NVM_NO_PROGRESS
-          NVM_NO_PROGRESS="${NVM_INSTALL_NO_PROGRESS}"
-
-          # skip binary install if "nobinary" option specified.
-          if [ $NVM_nobinary -ne 1 ] && nvm_binary_available "${NVM_VERSION}"; then
-            NVM_OFFLINE="${NVM_OFFLINE}" nvm_install_binary "${NVM_FLAVOR}" std "${NVM_VERSION}" "${NVM_nosource}"
-            NVM_EXIT_CODE=$?
+          # another install may have finished while this one waited for the lock
+          if nvm_is_version_installed "${NVM_VERSION}" && nvm_validate_install "${NVM_VERSION}" 2>/dev/null; then
+            nvm_err "${NVM_VERSION} is already installed."
           else
-            NVM_EXIT_CODE=-1
-            if [ $NVM_nosource -eq 1 ]; then
-              nvm_err "Binary download is not available for ${NVM_VERSION}"
-              NVM_EXIT_CODE=3
+            if [ "_${NVM_OS}" = "_freebsd" ]; then
+              # node.js and io.js do not have a FreeBSD binary
+              NVM_nobinary=1
+              nvm_err "Currently, there is no binary for FreeBSD"
+            elif [ "_$NVM_OS" = "_openbsd" ]; then
+              # node.js and io.js do not have a OpenBSD binary
+              NVM_nobinary=1
+              nvm_err "Currently, there is no binary for OpenBSD"
+            elif [ "_${NVM_OS}" = "_sunos" ]; then
+              # Not all node/io.js versions have a Solaris binary
+              if ! nvm_has_solaris_binary "${NVM_VERSION}"; then
+                NVM_nobinary=1
+                nvm_err "Currently, there is no binary of version ${NVM_VERSION} for SunOS"
+              fi
             fi
-          fi
 
-          if [ $NVM_EXIT_CODE -ne 0 ] && [ $NVM_nosource -ne 1 ]; then
-            # `-j` was validated when parsed, but an inherited value was not
-            if ! nvm_is_natural_num "${NVM_MAKE_JOBS-}"; then
-              nvm_get_make_jobs "${NVM_MAKE_JOBS-}"
-            fi
+            # a local, since bash 3.2 in POSIX mode keeps a prefix assignment on a function call after it returns
+            local NVM_INSTALL_NO_PROGRESS
+            NVM_INSTALL_NO_PROGRESS="${NVM_NO_PROGRESS:-${NVM_noprogress}}"
+            local NVM_NO_PROGRESS
+            NVM_NO_PROGRESS="${NVM_INSTALL_NO_PROGRESS}"
 
-            if [ "_${NVM_OS}" = "_win" ]; then
-              nvm_err 'Installing from source on non-WSL Windows is not supported'
-              NVM_EXIT_CODE=87
-            else
-              NVM_OFFLINE="${NVM_OFFLINE}" nvm_install_source "${NVM_FLAVOR}" std "${NVM_VERSION}" "${NVM_MAKE_JOBS}" "${NVM_ADDITIONAL_PARAMETERS}"
+            # skip binary install if "nobinary" option specified.
+            if [ $NVM_nobinary -ne 1 ] && nvm_binary_available "${NVM_VERSION}"; then
+              NVM_OFFLINE="${NVM_OFFLINE}" nvm_install_binary "${NVM_FLAVOR}" std "${NVM_VERSION}" "${NVM_nosource}"
               NVM_EXIT_CODE=$?
+            else
+              NVM_EXIT_CODE=-1
+              if [ $NVM_nosource -eq 1 ]; then
+                nvm_err "Binary download is not available for ${NVM_VERSION}"
+                NVM_EXIT_CODE=3
+              fi
+            fi
+
+            if [ $NVM_EXIT_CODE -ne 0 ] && [ $NVM_nosource -ne 1 ]; then
+              # `-j` was validated when parsed, but an inherited value was not
+              if ! nvm_is_natural_num "${NVM_MAKE_JOBS-}"; then
+                nvm_get_make_jobs "${NVM_MAKE_JOBS-}"
+              fi
+
+              if [ "_${NVM_OS}" = "_win" ]; then
+                nvm_err 'Installing from source on non-WSL Windows is not supported'
+                NVM_EXIT_CODE=87
+              else
+                NVM_OFFLINE="${NVM_OFFLINE}" nvm_install_source "${NVM_FLAVOR}" std "${NVM_VERSION}" "${NVM_MAKE_JOBS}" "${NVM_ADDITIONAL_PARAMETERS}"
+                NVM_EXIT_CODE=$?
+              fi
             fi
           fi
-        fi
 
-        nvm_release_install_lock
+          nvm_release_install_lock
+          exit $NVM_EXIT_CODE
+        )
+        NVM_EXIT_CODE=$?
       fi
 
       if [ $NVM_EXIT_CODE -eq 0 ] && ! nvm_validate_install "${NVM_VERSION}"; then

@@ -1,0 +1,70 @@
+name: Ctrl-C during nvm install
+
+on:
+  push:
+    branches: ['lab/**']
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: 22.21.1
+
+jobs:
+  terminal:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - name: Shells
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq zsh dash ksh mksh busybox-static >/dev/null
+            dpkg -s bash zsh dash ksh93u+m mksh busybox-static 2>/dev/null | grep -E '^(Package|Version)'
+          else
+            brew install --quiet dash >/dev/null 2>&1 || true
+            /bin/bash --version | head -1; /bin/zsh --version; command -v dash
+          fi
+      - name: A local mirror of nodejs.org, fast and slow
+        run: |
+          case "$(uname -sm)" in
+            'Linux x86_64') FILE="node-v$NODE_VERSION-linux-x64.tar.xz" ;;
+            'Darwin arm64') FILE="node-v$NODE_VERSION-darwin-arm64.tar.xz" ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/dist/v$NODE_VERSION"
+          curl -fsS --retry 5 https://nodejs.org/dist/index.tab -o "$RUNNER_TEMP/dist/index.tab"
+          for f in "$FILE" SHASUMS256.txt; do curl -fsS --retry 5 "https://nodejs.org/dist/v$NODE_VERSION/$f" -o "$RUNNER_TEMP/dist/v$NODE_VERSION/$f"; done
+          nohup python3 lab/mirror.py 47001 "$RUNNER_TEMP/dist" 0 >/dev/null 2>&1 &
+          nohup python3 lab/mirror.py 47002 "$RUNNER_TEMP/dist" 1000000 >/dev/null 2>&1 &
+          sleep 2; curl -fsS http://127.0.0.1:47001/index.tab | wc -l
+      - name: Press Ctrl-C
+        run: |
+          mkdir -p "$RUNNER_TEMP/base" "$RUNNER_TEMP/out"
+          git fetch -q --depth=1 https://github.com/nvm-sh/nvm.git "$(cat lab/BASE)"
+          git show FETCH_HEAD:nvm.sh > "$RUNNER_TEMP/base/nvm.sh"; cp nvm-exec "$RUNNER_TEMP/base/"
+          run() { # label, shell...
+            label="$1"; shift
+            for v in base fix; do
+              if [ $v = base ]; then sh="$RUNNER_TEMP/base/nvm.sh"; else sh="$PWD/nvm.sh"; fi
+              RANDOM_ROUNDS=${ROUNDS:-12} python3 lab/ctrl_c.py "$label $v" "$sh" "$NODE_VERSION" "$@" > "$RUNNER_TEMP/out/$label-$v.txt" 2>&1 || echo "$label $v: the check itself failed" >> "$RUNNER_TEMP/out/$label-$v.txt" &
+            done
+          }
+          if [ "$RUNNER_OS" = Linux ]; then
+            run bash bash --norc --noprofile; run zsh zsh -f; wait
+            run dash dash; run busybox busybox ash; wait
+            run ksh93 ksh; run mksh mksh; wait
+          else
+            run bash3.2 /bin/bash --norc --noprofile; run zsh /bin/zsh -f; wait
+            if command -v dash >/dev/null; then run dash "$(command -v dash)"; fi; wait
+          fi
+          for f in "$RUNNER_TEMP"/out/*.txt; do echo; cat "$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ctrl-c-${{ matrix.os }}
+          path: ${{ runner.temp }}/out
